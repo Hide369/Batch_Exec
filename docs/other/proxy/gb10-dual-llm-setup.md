@@ -17,6 +17,7 @@ vLLM で載せ、LiteLLM で束ねて VS Code の Claude Code からモデルを
 >   [VS CodeのClaude CodeをGB10のQwen3-Coder-Nextへ向ける](https://github.com/Hide369/local-llm-rag/blob/master/docs/qwen/claude-code-gb10-qwen3-coder-next.md)、
 >   1台構成で LiteLLM を挟んでいた旧手順は [claude-code-gb10.md](https://github.com/Hide369/local-llm-rag/blob/master/docs/claude-code-gb10.md)
 > - 推論エンジンを SGLang にする場合は [gb10-dual-sglang-setup.md](gb10-dual-sglang-setup.md)
+> - GB10-A の batch_exec を LiteLLM 経由にする手順は [batch-exec-via-litellm.md](../vllm/batch-exec-via-litellm.md)
 >
 > 本書は **2台をモデル名で振り分ける**ためにゲートウェイを置く構成である。
 >
@@ -248,6 +249,10 @@ LiteLLM は**専用の仮想環境**（`~/litellm-venv`）に入れる。GB10 �
 - LiteLLM は更新が頻繁で、LiteLLM を上げると batch_exec が、`pip install -r requirements.txt` をやり直すと LiteLLM が壊れる関係になる。
 - GB10-A で batch_exec を動かしている場合、バッチも 11434 番の LiteLLM 経由で Qwen を呼ぶようになる。環境を分けて、片方の不具合をもう片方に持ち込まないようにする。
 
+> **GB10-A で batch_exec を動かしている場合は、LiteLLM の構築後に batch_exec の設定も要る。**
+> 接続先 `127.0.0.1:11434` が vLLM から LiteLLM に入れ替わるため、`.env` に `LLM_API_KEY`（`master_key` と同じ値）を書き、
+> LiteLLM を 7.3 の systemd サービスで常駐させる。手順は [batch-exec-via-litellm.md](../vllm/batch-exec-via-litellm.md)。
+
 ```bash
 python3 -m venv ~/litellm-venv
 ~/litellm-venv/bin/pip install 'litellm[proxy]'
@@ -435,7 +440,8 @@ VS Code 拡張は `~/.claude/settings.json`（Windows では `%USERPROFILE%\.cla
 | 接続できない / タイムアウト | 2章のポート一覧どおりか（GB10-A：`sudo ufw status`、`ss -ltnp` で LiteLLM が 11434・vLLM が 127.0.0.1:8000。GB10-B：`docker ps` で `0.0.0.0:11434->8000/tcp`、`sudo iptables -L DOCKER-USER -n`）。GB10-B の 11434番が GB10-A から届くか |
 | 11434 番がすでに使われていて起動しない | Ollama が残っていないか（`sudo systemctl stop ollama && sudo systemctl disable ollama`）。1台構成の `vllm` コンテナが自動起動していないか（`docker ps`。`docker update --restart no vllm && docker stop vllm`） |
 | CUDA グラフ取得中（`Capturing CUDA graphs`）に落ちる | CUDA グラフ用のメモリが足りない。`--enforce-eager` を付けて起動し直す（速度は少し下がる） |
-| 401 / 認証エラー（LiteLLM） | `ANTHROPIC_AUTH_TOKEN` と LiteLLM の `master_key` が一致しているか |
+| 401 / 認証エラー（LiteLLM） | `ANTHROPIC_AUTH_TOKEN` と LiteLLM の `master_key` が一致しているか。batch_exec なら `.env` の `LLM_API_KEY` |
+| batch_exec が「推論サーバーに接続できません: http://127.0.0.1:11434」で止まる | GB10-A の 11434 番で LiteLLM が待ち受けているか（`ss -ltnp \| grep 11434`、`systemctl status litellm`）。[batch-exec-via-litellm.md](../vllm/batch-exec-via-litellm.md) の手順2 |
 | モデル取得で `401` / `gated` | 利用申請が要るモデルを指定している。トークンは使わない方針なので、公開モデル（本書の2つ）を使う |
 | ツールが呼ばれず文章だけ返る | vLLM の `--enable-auto-tool-choice` と `--tool-call-parser`（gpt-oss=`openai`、Qwen=`qwen3_coder`）を確認 |
 | 長い会話で途中エラー | `--max-model-len` 超過。値を確認し、Claude Code 側の自動圧縮（`/compact`）を早めに使う |

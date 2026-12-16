@@ -16,6 +16,7 @@ record = {
     "argv": sys.argv[1:],
     "cwd": os.getcwd(),
     "base_url": os.environ.get("ANTHROPIC_BASE_URL"),
+    "auth_token": os.environ.get("ANTHROPIC_AUTH_TOKEN"),
     "haiku_model": os.environ.get("ANTHROPIC_DEFAULT_HAIKU_MODEL"),
     "nonessential_traffic": os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"),
     "max_thinking_tokens": os.environ.get("MAX_THINKING_TOKENS"),

@@ -77,6 +77,7 @@ flowchart LR
 [preflight.py](../godoc_agent/preflight.py)。全件が同じ理由で失敗するのを防ぐため、Ollama に対して次を確認する。
 
 - サーバーに接続できるか（`LLM_BASE_URL`。既定 `http://127.0.0.1:11434`）
+- 認証が通るか（`LLM_API_KEY` があれば `Authorization: Bearer` で送る。LiteLLM 経由で 401/403 なら `LLM_API_KEY` を案内する）
 - モデル（`LLM_MODEL`）が存在するか
 
 NG なら終了コード `2`。
