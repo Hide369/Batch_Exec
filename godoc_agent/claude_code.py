@@ -53,6 +53,7 @@ class ClaudeCodeLLM:
         *,
         model: str,
         llm_base_url: str,
+        llm_api_key: str,
         cwd: Path,
         add_dirs: list[Path],
         max_turns: int,
@@ -62,6 +63,7 @@ class ClaudeCodeLLM:
         self.command = command
         self.model = model
         self.llm_base_url = llm_base_url
+        self.llm_api_key = llm_api_key
         self.cwd = cwd
         self.add_dirs = add_dirs
         self.max_turns = max_turns
@@ -72,8 +74,9 @@ class ClaudeCodeLLM:
         env = os.environ.copy()
         env.update({
             "ANTHROPIC_BASE_URL": self.llm_base_url,
-            # Claude Code の起動に必須だが、--api-key なしの vLLM・Ollama は値を見ない
-            "ANTHROPIC_AUTH_TOKEN": "local",
+            # LiteLLM などのゲートウェイ経由では master_key を送る（ないと 401）。
+            # 鍵がなくても Claude Code の起動には値が必須なので、--api-key なしの vLLM・Ollama が見ない値を入れる
+            "ANTHROPIC_AUTH_TOKEN": self.llm_api_key or "local",
             "ANTHROPIC_API_KEY": "",
             # Claude Code は補助処理に別モデル(haiku等)を使うため、すべてローカルモデルに向ける
             "ANTHROPIC_DEFAULT_OPUS_MODEL": self.model,
@@ -182,6 +185,7 @@ def build_claude_code(settings: Settings, repo: Path, skill_dir: Path) -> Claude
         command,
         model=settings.model,
         llm_base_url=settings.llm_base_url,
+        llm_api_key=settings.llm_api_key,
         cwd=repo,
         add_dirs=[skill_dir],
         max_turns=settings.claude_max_turns,

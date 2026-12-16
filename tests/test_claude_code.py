@@ -15,11 +15,12 @@ MODEL = "claude-sonnet-4-5"
 BASE_URL = "http://127.0.0.1:11434"
 
 
-def make_llm(fake_claude, cwd: Path, *, timeout_s: float = 30) -> ClaudeCodeLLM:
+def make_llm(fake_claude, cwd: Path, *, timeout_s: float = 30, llm_api_key: str = "") -> ClaudeCodeLLM:
     return ClaudeCodeLLM(
         fake_claude.command,
         model=MODEL,
         llm_base_url=BASE_URL,
+        llm_api_key=llm_api_key,
         cwd=cwd,
         add_dirs=[cwd / "skill"],
         max_turns=7,
@@ -63,6 +64,24 @@ async def test_thinking_is_disabled_even_if_the_user_environment_enables_it(fake
     await make_llm(fake_claude, tmp_path).ainvoke([HumanMessage("作成して")])
 
     assert fake_claude.calls()[0]["max_thinking_tokens"] == "0"
+
+
+async def test_api_key_is_sent_as_auth_token_for_gateway(fake_claude, tmp_path):
+    # LiteLLM などのゲートウェイは master_key がないリクエストを 401 で断る
+    fake_claude.respond(claude_result("# 設計書"))
+
+    await make_llm(fake_claude, tmp_path, llm_api_key="sk-gateway").ainvoke([HumanMessage("作成して")])
+
+    assert fake_claude.calls()[0]["auth_token"] == "sk-gateway"
+
+
+async def test_placeholder_auth_token_is_used_without_api_key(fake_claude, tmp_path):
+    # vLLM へ直接つなぐ場合は鍵がない。Claude Code の起動にはトークンが必須なので、値を入れておく
+    fake_claude.respond(claude_result("# 設計書"))
+
+    await make_llm(fake_claude, tmp_path).ainvoke([HumanMessage("作成して")])
+
+    assert fake_claude.calls()[0]["auth_token"] == "local"
 
 
 async def test_conversation_continuation_is_rejected_without_starting_claude(fake_claude, tmp_path):
@@ -171,6 +190,16 @@ async def test_hung_process_is_killed_after_timeout(fake_claude, tmp_path):
 async def test_last_message_must_be_human(fake_claude, tmp_path):
     with pytest.raises(ValueError):
         await make_llm(fake_claude, tmp_path).ainvoke([AIMessage("x")])
+
+
+async def test_api_key_from_env_reaches_claude_code(fake_claude, tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_BIN", fake_claude.bin)
+    monkeypatch.setenv("LLM_API_KEY", "sk-gateway")
+    fake_claude.respond(claude_result("# 設計書"))
+
+    await build_claude_code(load_settings(), tmp_path, tmp_path).ainvoke([HumanMessage("作成して")])
+
+    assert fake_claude.calls()[0]["auth_token"] == "sk-gateway"
 
 
 def test_missing_claude_command_is_reported(monkeypatch, tmp_path):

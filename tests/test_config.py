@@ -39,6 +39,15 @@ def test_llm_base_url_is_read_only_from_llm_base_url(monkeypatch):
     assert load_settings().llm_base_url == "http://127.0.0.1:8000"
 
 
+def test_llm_api_key_is_empty_by_default_and_read_from_env(monkeypatch):
+    # 既定は鍵なし（vLLM へ直接つなぐ）。LiteLLM 経由のときだけ .env に master_key を書く
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    assert load_settings().llm_api_key == ""
+
+    monkeypatch.setenv("LLM_API_KEY", "sk-gateway")
+    assert load_settings().llm_api_key == "sk-gateway"
+
+
 def test_targets_config_prefers_env_then_local_file_then_example(monkeypatch, tmp_path):
     assert targets_config_path(tmp_path) == tmp_path / "targets.example.toml"
 

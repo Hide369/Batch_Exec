@@ -9,6 +9,12 @@ import httpx
 from .config import Settings
 
 _TIMEOUT_S = 30
+_AUTH_HINT = "。LiteLLM などのゲートウェイ経由なら、.env の LLM_API_KEY を master_key と同じ値にしてください"
+
+
+def _auth_headers(api_key: str) -> dict[str, str]:
+    # 鍵がなければ送らない（vLLM へ直接つなぐ構成は従来どおり認証なしで動かす）
+    return {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
 
 def _served_names(body: object) -> list[str]:
@@ -29,11 +35,13 @@ async def preflight(settings: Settings, client: httpx.AsyncClient | None = None)
     owns_client = client is None
     client = client or httpx.AsyncClient(timeout=_TIMEOUT_S)
     try:
-        response = await client.get(url)
+        response = await client.get(url, headers=_auth_headers(settings.llm_api_key))
         response.raise_for_status()
         served = _served_names(response.json())
     except httpx.HTTPStatusError as e:
-        raise RuntimeError(f"推論サーバーがエラーを返しました: {url} (HTTP {e.response.status_code})") from e
+        status = e.response.status_code
+        hint = _AUTH_HINT if status in (401, 403) else ""
+        raise RuntimeError(f"推論サーバーがエラーを返しました: {url} (HTTP {status}){hint}") from e
     except httpx.TransportError as e:
         raise RuntimeError(f"推論サーバーに接続できません: {settings.llm_base_url} ({e})") from e
     except ValueError as e:  # JSON でない・形式が違う

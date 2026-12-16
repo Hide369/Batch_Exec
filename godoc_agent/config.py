@@ -1,7 +1,7 @@
 """環境変数と対象の設定ファイルから設定を読み込む。値の検証はここで行い、起動時に失敗させる。"""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .targets import TargetConfig, load_targets
@@ -74,9 +74,20 @@ def llm_base_url() -> str:
     return os.getenv("LLM_BASE_URL") or DEFAULT_LLM_BASE_URL
 
 
+def llm_api_key() -> str:
+    """推論サーバーの API キー（.env の LLM_API_KEY）。
+
+    LiteLLM などのゲートウェイを挟む場合はその master_key を入れる。vLLM へ直接つなぐ場合は空のまま
+    （空なら認証ヘッダーを送らない）。
+    """
+    return os.getenv("LLM_API_KEY", "")
+
+
 @dataclass(frozen=True)
 class Settings:
     llm_base_url: str
+    # repr に出さない（設定をログやエラーに出したときに鍵が漏れないようにする）
+    llm_api_key: str = field(repr=False)
     model: str
     num_ctx: int
     ctx_warn_ratio: float
@@ -127,6 +138,7 @@ def load_settings() -> Settings:
     base_dir = APP_DIR
     return Settings(
         llm_base_url=llm_base_url(),
+        llm_api_key=llm_api_key(),
         model=os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL),
         num_ctx=_int_env("LLM_NUM_CTX", 262144, minimum=4096),
         ctx_warn_ratio=_ratio_env("LLM_CTX_WARN_RATIO", 0.9),
