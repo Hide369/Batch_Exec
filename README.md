@@ -107,6 +107,7 @@ cd /opt/Batch_Exec && .venv/bin/python -m pytest
 テストは `/opt/Batch_Exec`（`pytest.ini` のある場所）で、仮想環境の Python から実行する。上の形なら、ターミナルを開き直して `activate` していなくても動く。
 
 推論サーバーの接続先（`ANTHROPIC_BASE_URL` など。`.env` の `LLM_BASE_URL` から作る）は runner が `claude` の起動時に設定するため、シェルに設定する必要はない。
+LiteLLM ゲートウェイ経由で使う場合は、`.env` の `LLM_API_KEY` に LiteLLM の `master_key` を書く（`ANTHROPIC_AUTH_TOKEN` と事前チェックの認証に使う）。手順は [batch-exec-via-litellm.md](docs/other/vllm/batch-exec-via-litellm.md)。
 テレメトリなどモデル以外への通信も `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` で止めている。
 シンキングも `MAX_THINKING_TOKENS=0` で止めている（ローカルモデルはシンキングしないため。指定したままだと vLLM でエラーになるか本文が空になる）。
 
