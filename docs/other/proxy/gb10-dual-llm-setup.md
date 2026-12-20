@@ -24,6 +24,10 @@ vLLM で載せ、LiteLLM で束ねて VS Code の Claude Code からモデルを
 > **検証状況（2026-11-25）**: 移行先の GB10 ×2 で本書の手順（vLLM 版）どおりに構築し、LiteLLM ゲートウェイ経由で
 > クライアントの Claude Code からモデルを切り替えて、両モデルが応答することを確かめた。
 > 確認した項目は 10章のチェックリストに「2026-11-25 確認済み」と記した。印のない項目はまだ確かめていない。
+>
+> **追記（2026-12-20）**: 設計・レビューの依頼だけを gpt-oss-120b のサブエージェントに任せる方法を 9.2 に足した。
+> 設計書を designer 自身に `docs/design/` へ書かせる形（`Write` と、書き込み先を絞るフック）も同じ節に足した。
+> フックのスクリプト単体の動きは Windows PowerShell 5.1 で確かめたが、どちらの方法も GB10 ×2 の実機ではまだ確かめていない。
 
 ## 1. 構成概要
 
@@ -387,13 +391,18 @@ VS Code 拡張は `~/.claude/settings.json`（Windows では `%USERPROFILE%\.cla
 - **Sonnet 名（`claude-sonnet-*`）は使わない。** Sonnet 名のモデルでは自動承認モードが使えないため、
   3つの枠すべてを Opus 名にし、gpt-oss-120b はバージョン違いの `claude-opus-4-7` で呼び分ける。
 - 以前の版にあった `"model": "opusplan"`（プランモードは Opus 枠、実行は Sonnet 枠に自動で切り替える）は使わない。
-  Sonnet 枠を使う前提の機能のため。設計と実装の切り替えは、9章のとおり手動で行う。
+  Sonnet 枠を使う前提の機能のため。設計と実装の切り替えは、9.1 のとおり手動で行うか、9.2 のサブエージェントに任せる。
 
 > Superpowers プラグインや Context7 MCP など既存の設定がある場合は、`env` に追記する形でマージすること。
 
 ---
 
 ## 9. 使い方：モデルの切り替え
+
+切り替え方は2つある。手で切り替える方法（9.1）と、設計・レビューの依頼だけを gpt-oss-120b のサブエージェントに任せる方法（9.2）。
+どちらも LiteLLM の設定（7.2）は変えない。
+
+### 9.1 手動で切り替える
 
 チャット入力欄のモデル名のプルダウン（または `/model`）を開くと、8章で付けた表示名の行が出る。
 
@@ -412,6 +421,227 @@ VS Code 拡張は `~/.claude/settings.json`（Windows では `%USERPROFILE%\.cla
     既知のモデルの機能の扱いを当てはめる指定で、送るモデル名と表示名は変わらない
   - `claude-opus-4-7` を別の Opus 名に変える（LiteLLM の `model_name` と `modelPicker` の `model` を一緒に変える）
 
+### 9.2 サブエージェントで設計・レビューを gpt-oss-120b に任せる
+
+Claude Code は、プロンプトの内容を見てモデルを自動で切り替える機能を持たない。そこで、サブエージェントを1つ定義し、
+その `model` に `claude-opus-4-7`（gpt-oss-120b）を指定する。メインの会話は Qwen3-Coder-Next のまま動き、
+設計・レビューの依頼が来たときだけ、Qwen がそのサブエージェントに仕事を任せる。そのリクエストが GB10-B に届く。
+
+```
+[メインの会話] claude-opus-4-6 → GB10-A（Qwen3-Coder-Next）
+     │  「この機能の設計を考えて」などの依頼
+     ▼  description を見て、メインのモデルが委任を判断する
+[サブエージェント designer] claude-opus-4-7 → GB10-B（gpt-oss-120b）
+     │  結果（要約）をメインに返す
+     ▼
+[メインの会話] 返ってきた設計をもとに Qwen が実装する
+```
+
+#### 定義ファイルを置く
+
+クライアントPCの `~/.claude/agents/designer.md`（Windows では `%USERPROFILE%\.claude\agents\designer.md`）に置く。
+
+- ユーザー用のフォルダ（`~/.claude/agents/`）に置くと、どのプロジェクトでも使える。モデル名 `claude-opus-4-7` は
+  この GB10 構成でしか意味を持たないので、リポジトリの `.claude/agents/` には置かない（他の環境の人に配られてしまうため）。
+- Claude Code はこのフォルダを監視しているので、置けば数秒で読み込まれる。再起動は要らない。`/agents` で一覧に出ることを確かめる。
+
+```markdown
+---
+name: designer
+description: 要件整理・設計・方式比較・アーキテクチャ検討・コードレビューを頼まれたときに使う。コードの実装や修正はしない。
+model: claude-opus-4-7
+tools: Read, Grep, Glob
+---
+
+あなたは設計とレビューの担当です。コードは書き換えず、読んで考えることに専念してください。
+
+- 設計を頼まれたら、前提・選択肢・それぞれの長所と短所・推奨案とその理由を示す。
+- レビューを頼まれたら、指摘を重大度の高い順に並べ、該当するファイルと行、直し方の案を添える。
+- わからないことは推測で埋めず、確かめるべき点として書く。
+- 最後に、実装担当がそのまま作業に移れるよう、やることを箇条書きでまとめる。
+```
+
+| 項目 | 意味 |
+|---|---|
+| `name` | サブエージェントの名前。`@` で指名するときにも使う |
+| `description` | **メインのモデルが委任するかどうかを決める材料**。任せたい依頼の言葉（設計・レビューなど）を具体的に並べる |
+| `model: claude-opus-4-7` | このサブエージェントだけ gpt-oss-120b（GB10-B）で動かす。LiteLLM の `model_name`（7.2）と完全に一致させる。`opus` などの別名ではなくモデル名を書く（`opus` は `ANTHROPIC_DEFAULT_OPUS_MODEL` により Qwen になる） |
+| `tools: Read, Grep, Glob` | 読むだけの道具に絞る。ファイルを書き換えないので、設計とレビューを任せても安全。設計書を designer 自身にファイルとして書かせる場合は、下の「設計書を designer に直接書かせる」のとおり `Write` とフックを足す。差分を `git diff` で見せたい場合は `Bash` を足す（ただし `Bash` はコマンドで書き換えもできる） |
+| 本文 | サブエージェントのシステムプロンプト |
+
+- Sonnet 名を使わない方針（7.2）はここでも守る。`model` には Opus 名（`claude-opus-4-7`）を書く。
+- 環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` は設定しない。定義ファイルの `model` が優先されるので害はないが、
+  `model` を書き忘れたサブエージェントまで同じモデルに寄せてしまい、どこに届くかわかりにくくなる。
+
+#### 使い方
+
+メインのモデルは 9.1 の「Qwen3-Coder-Next（実装）」のままにして、普段どおり頼む。
+
+| 頼み方 | 動き |
+|---|---|
+| 「ログイン機能の設計案を出して」 | Qwen が `description` を見て designer に任せる（任せないこともある） |
+| `@` を打って候補から designer を選び、「認証まわりの変更をレビューして」 | **必ず** designer に任せる。確実に gpt-oss-120b を使いたいときはこちら |
+| 「designer に設計させてから、その案で実装して」 | designer の結果を受けて、Qwen が続けて実装する |
+
+- サブエージェントは**会話の履歴を受け取らない**。メインのモデルが書いた依頼文と、自分で読んだファイルだけで考える。
+  前提が多い依頼は、要件や対象のファイルをはっきり書いて頼む。
+- サブエージェントが返すのは**結果の要約**で、途中のやりとりはメインの会話に入らない。メインの会話の文脈を消費しにくいのは利点である。
+- 上の定義（読むだけ）のままだと、designer は設計をファイルに書けない。「設計書を md ファイルにして」と頼むと、
+  designer が返した本文を **Qwen が書き写して**ファイルにする。長い設計書では Qwen が要約したり言い回しを変えたりするおそれがあるので、
+  そのまま残したい場合は、次の「設計書を designer に直接書かせる」の形にする。
+- メインの会話から起動したサブエージェントは、既定で裏で動く。結果が返るまでの間も、メインの会話は続けられる。
+- プルダウンで「gpt-oss-120b（設計・レビュー）」を選んでいる間も、designer は gpt-oss-120b で動く（メインのモデルとは関係なく `model` の値で決まる）。
+
+#### 委任されたか確かめる
+
+- GB10-B で `docker logs -f vllm-gptoss` を見ながら設計を頼み、リクエストが来ることを確かめる。
+- GB10-B にリクエストが来ず、GB10-A の `docker logs -f vllm-qwen` にだけ来る場合は次のどちらか。
+  - Qwen が委任しなかった：`@` で designer を指名して頼み直す。何度も起きる場合は `description` の言葉を、普段の頼み方に寄せて書き直す
+  - Qwen がサブエージェント起動時にモデルの別名（`opus` など）を渡した：起動時に渡す別名は定義ファイルの `model` より優先される。
+    `opus` は `ANTHROPIC_DEFAULT_OPUS_MODEL` により Qwen（`claude-opus-4-6`）になるため、GB10-A に届く。
+    依頼に「モデルを指定せずに designer に任せて」と添えて頼み直す
+
+#### 設計書を designer に直接書かせる（Write とフック）
+
+designer に `Write` を持たせると、gpt-oss-120b が考えた設計書を、designer 自身が md ファイルとして保存する。
+Qwen にはファイルのパスと要点だけが返り、実装に移るときは Qwen がそのファイルを読む。書き写しで内容が変わることがなく、
+メインの会話の文脈もあまり消費しない。
+
+```
+[Qwen（メイン）] 「ログイン機能の設計書を作って」→ designer に任せる
+     ▼
+[gpt-oss-120b（designer）] ファイルを読んで設計 → docs/design/login.md に Write → パスと要点を返す
+     ▼
+[Qwen（メイン）] docs/design/login.md を読んで実装する
+```
+
+ただし、書き込める場所をプロンプトで「`docs/design/` の下だけ」と頼んでも、守られる保証はない。
+そこで、**designer だけに効くフック**を付け、`docs/design/` の下の `.md` ファイル以外への書き込みを止める。
+
+**1. フックのスクリプトを置く**
+
+クライアントPCの `%USERPROFILE%\.claude\hooks\designer-write-guard.ps1` に置く（`hooks` フォルダがなければ作る）。
+
+```powershell
+# designer-write-guard.ps1
+# Lets the designer subagent Write/Edit only .md files under <project>\docs\design\.
+# Exit 2 blocks the tool call (stderr is shown to the subagent); exit 0 defers to normal permissions.
+# Keep this file ASCII-only: Windows PowerShell 5.1 reads a BOM-less file as the ANSI code page,
+# and non-ASCII comments can swallow the next line and silently disable a check.
+
+# Read and write stdin/stdout as UTF-8 so paths with non-ASCII characters compare correctly.
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+function Stop-Write([string]$reason) {
+    [Console]::Error.WriteLine("Blocked by designer-write-guard: $reason")
+    exit 2
+}
+
+# Fail closed: if the input cannot be read, block instead of letting the write through.
+$hookInput = $null
+try { $hookInput = [Console]::In.ReadToEnd() | ConvertFrom-Json -ErrorAction Stop } catch {}
+if ($null -eq $hookInput) { Stop-Write "could not read the hook input" }
+
+$filePath = $hookInput.tool_input.file_path
+if (-not $filePath) { Stop-Write "no file_path in the tool input" }
+
+$projectDir = $env:CLAUDE_PROJECT_DIR
+if (-not $projectDir) { $projectDir = $hookInput.cwd }
+if (-not $projectDir) { Stop-Write "could not find the project directory" }
+
+# Normalize '..' and '/' vs '\' before comparing; the trailing '\' rejects look-alikes such as docs\design2.
+$allowedDir = [System.IO.Path]::GetFullPath((Join-Path $projectDir 'docs\design')).TrimEnd('\') + '\'
+$target = [System.IO.Path]::GetFullPath($filePath)
+
+$insideAllowed = $target.StartsWith($allowedDir, [System.StringComparison]::OrdinalIgnoreCase)
+$isMarkdown = [System.IO.Path]::GetExtension($target) -ieq '.md'
+
+if ($insideAllowed -and $isMarkdown) { exit 0 }
+
+Stop-Write "designer may only write .md files under $allowedDir (requested: $target)"
+```
+
+| 処理 | 内容 |
+|---|---|
+| 入力 | Claude Code は、道具を使う直前に、道具の引数（`tool_input`）を含む JSON を標準入力でフックに渡す。`Write` の書き込み先は `tool_input.file_path` |
+| 許す範囲 | プロジェクトのフォルダ（`CLAUDE_PROJECT_DIR`。なければ入力の `cwd`）の `docs\design\` の下にある `.md` ファイル。サブフォルダの下も許す |
+| 止め方 | 終了コード 2 で止める。標準エラーに書いた理由が designer に伝わるので、designer は許された場所に書き直せる |
+| 判定の前の正規化 | `..` を含むパス（`docs\design\..\..\README.md` など）や `/` と `\` の違いをならしてから比べる。`docs\design2\` のような名前の似たフォルダも止める |
+| 読めないとき | 入力が読めない・パスがないときは、通さずに止める |
+
+- **スクリプトには英数字以外の文字を書かない。** Windows PowerShell 5.1 は BOM のないファイルを Shift_JIS として読むため、
+  日本語のコメントの行が化けて次の行を巻き込み、判定の行が黙って消えることがある。実際に、日本語のコメントを入れた版を
+  BOM なしで保存すると、`src\main.md` などへの書き込みを**止めずに通した**。日本語を書き足す場合は、UTF-8（BOM 付き）で保存する。
+- 置いたら、PowerShell で単体の動きを確かめる（`C:\work\proj` は例。実在しなくてよい）。
+
+  ```powershell
+  $guard = "$env:USERPROFILE\.claude\hooks\designer-write-guard.ps1"
+  $env:CLAUDE_PROJECT_DIR = 'C:\work\proj'
+  '{"tool_input":{"file_path":"C:\\work\\proj\\docs\\design\\a.md"}}' | powershell.exe -NoProfile -ExecutionPolicy Bypass -File $guard; "exit=$LASTEXITCODE"   # exit=0（許す）
+  '{"tool_input":{"file_path":"C:\\work\\proj\\src\\a.md"}}' | powershell.exe -NoProfile -ExecutionPolicy Bypass -File $guard; "exit=$LASTEXITCODE"          # Blocked ... と exit=2（止める）
+  Remove-Item Env:CLAUDE_PROJECT_DIR
+  ```
+
+**2. 定義ファイルに `Write` とフックを足す**
+
+`~/.claude/agents/designer.md` を次の内容にする（`<ユーザー名>` は Windows のユーザー名）。
+
+```markdown
+---
+name: designer
+description: 要件整理・設計・方式比較・アーキテクチャ検討・コードレビューを頼まれたときに使う。設計書は docs/design/ に md ファイルとして保存する。コードの実装や修正はしない。
+model: claude-opus-4-7
+tools: Read, Grep, Glob, Write
+hooks:
+  PreToolUse:
+    - matcher: "Write|Edit"
+      hooks:
+        - type: command
+          command: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:/Users/<ユーザー名>/.claude/hooks/designer-write-guard.ps1"'
+---
+
+あなたは設計とレビューの担当です。ソースコードは書き換えず、読んで考えることに専念してください。
+
+- 設計を頼まれたら、前提・選択肢・それぞれの長所と短所・推奨案とその理由をまとめた設計書を書く。
+- 設計書は、プロジェクトの docs/design/ の下に md ファイルとして Write で保存する。ファイル名は英小文字とハイフンで内容を表す（例: docs/design/login.md）。
+  依頼文でファイル名を指定されたら、それに従う。
+- docs/design/ の下の md ファイル以外は、作らず、書き換えない。書き込みを止められたら、docs/design/ の下に書き直す。
+- 保存したら、メインには「保存したファイルのパス」と「要点（5行以内）」だけを返す。設計書の本文は返さない。
+- レビューを頼まれたら、指摘を重大度の高い順に並べ、該当するファイルと行、直し方の案を添えて返す。保存を頼まれたときだけ docs/design/ に保存する。
+- わからないことは推測で埋めず、確かめるべき点として書く。
+```
+
+| 変えたところ | 意味 |
+|---|---|
+| `tools` に `Write` | 新しいファイルを作る道具。既存の設計書を直させたい場合は `Edit` も足す（フックは `Write` と `Edit` の両方を見ているので、そのまま効く） |
+| `hooks` → `PreToolUse` | designer が道具を使う直前に動くフック。`matcher: "Write\|Edit"` で、書き込みのときだけ 1. のスクリプトを呼ぶ。**designer の中だけで効き**、メインの Qwen の書き込みには関係しない |
+| `command` | スクリプトのパスは `/` 区切りの絶対パスで書く（`~` や `%USERPROFILE%` は使わない。`\` はシェルによっては消える） |
+| `description`・本文 | 保存先とファイル名の付け方、返す内容（パスと要点だけ）を指示する |
+
+**注意**
+- **`Bash`・`PowerShell` を足さない。** フックが見ているのは `Write` と `Edit` だけで、シェルのコマンドで書くファイル
+  （`Set-Content` や `echo >` など）は止められない。道具を `Read, Grep, Glob, Write`（と `Edit`）に絞ることで、ほかの書き込み方を塞いでいる。
+- **フックが動かないと、書き込みは止まらない。** 止めるのは終了コード 2 のときだけで、スクリプトが見つからない場合などは
+  2 以外の終了コード（パスを間違えたときは `-196608`）で終わり、書き込みがそのまま通る。定義ファイルを置いたら、
+  必ず 10章のチェックリストの「止められる」確認をする。
+- `docs/design/` は Claude Code を起動したフォルダ（VS Code で開いたフォルダ）の下になる。サブフォルダを開いている場合は、そのサブフォルダの下になる。
+- `docs/design/` がないプロジェクトで、`Write` がフォルダを作るかは確かめていない。書き込みに失敗する場合は、先に `docs/design/` を作っておく。
+- designer の `Write` も、通常の許可の確認（または自動承認モードの判定）を受ける。裏で動いている designer の確認は、
+  designer の名前付きでメインの画面に出る。そこで「このセッションの間ずっと許可」を選ぶと、**メインの会話（Qwen）にも同じ許可が付く**。
+  毎回確かめたい場合は、その回だけ許可する。
+- フックのスクリプト単体の動き（許す・止める・入力が読めないときに止める、など10通り）は、Windows PowerShell 5.1 で確かめた（2026-12-20）。
+  Claude Code から呼ばれたときの動きと、GB10 構成での動きはまだ確かめていない。
+
+#### 9.1 との使い分け
+
+| | 9.1 手動で切り替える | 9.2 サブエージェント |
+|---|---|---|
+| 切り替え | 人がプルダウンで選ぶ | Qwen が依頼の内容で判断する（`@` で指名もできる） |
+| gpt-oss-120b が見る履歴 | 会話の履歴すべて | 依頼文と自分で読んだファイルだけ |
+| 向いている場面 | 会話を続けながら、設計をじっくり詰めたいとき | 設計・レビューを区切りのある1つの仕事として任せ、結果を受けて実装に進みたいとき |
+| 自動承認モード | 9.1 の注意のとおり | メインの会話のモードを引き継ぐ（この構成では未検証） |
+
 ---
 
 ## 10. 動作確認チェックリスト
@@ -427,6 +657,13 @@ VS Code 拡張は `~/.claude/settings.json`（Windows では `%USERPROFILE%\.cla
 - [ ] どちらのモデルでも自動承認モードが選べる
 - [ ] LiteLLM のログ（`--detailed_debug`）に `claude-sonnet` という名前のリクエストが来ていない
 - [ ] ファイル読み書き・コマンド実行などのツール呼び出しが成功する
+- [ ] `/agents` の一覧に designer が出る（9.2）
+- [ ] `@` で designer を指名して設計を頼むと、GB10-B の `docker logs -f vllm-gptoss` にリクエストが来る（9.2）
+- [ ] 指名せずに「〜の設計案を出して」と頼んだときも、designer に任される（9.2）
+- [ ] designer がファイルを読む道具（Read・Grep・Glob）を使えて、結果がメインの会話に返る（9.2）
+- [ ] （Write とフックを足した場合）フックのスクリプト単体の確かめ方で、`exit=0` と `exit=2` が出る（9.2）
+- [ ] （Write とフックを足した場合）designer に設計書を頼むと `docs/design/` の下に md ファイルができ、メインにはパスと要点だけが返る（9.2）
+- [ ] （Write とフックを足した場合）`@` で designer を指名し「`src/test.md` に一行書いて」と頼むと、`Blocked by designer-write-guard` で**止められる**（9.2。止まらなければフックが動いていない）
 
 ---
 
@@ -447,6 +684,11 @@ VS Code 拡張は `~/.claude/settings.json`（Windows では `%USERPROFILE%\.cla
 | 長い会話で途中エラー | `--max-model-len` 超過。値を確認し、Claude Code 側の自動圧縮（`/compact`）を早めに使う |
 | Qwen が起動しない（OOM） | FP8 → 4bit 版へ変更、または `--max-model-len` / `--gpu-memory-utilization` を下げる。GB10-A は LiteLLM も動くので余白を残す |
 | プルダウンに表示名の行が出ない / Claude のモデル行が残る | Claude Code が v2.1.242 以降か。`modelPicker` を `~/.claude/settings.json`（ユーザー設定）に書いたか（プロジェクト設定では無視される）。JSON の書き間違いがないか。出なくても `/model claude-opus-4-7` で切替可能 |
+| designer が `/agents` に出ない | 置き場所が `~/.claude/agents/designer.md` か。先頭の `---` で囲んだ部分（frontmatter）の書き間違いがないか。`name` と `description` は必須 |
+| designer に頼んだのに GB10-A に届く | 9.2 の「委任されたか確かめる」を参照。`model` が `opus` などの別名になっていないか（`claude-opus-4-7` と書く） |
+| designer が `model not found` で失敗する | `model` の値と LiteLLM の `model_name`（`claude-opus-4-7`）が完全一致しているか |
+| designer が `docs/design/` の外にも書けてしまう | フックが動いていない。`command` のパスが実在するか（`/` 区切りの絶対パス、`<ユーザー名>` を置き換えたか）。スクリプトを日本語入りで BOM なしで保存していないか（9.2 の注意）。`hooks:` の字下げが崩れていないか |
+| designer の書き込みがすべて止められる | 止めた理由（`Blocked by designer-write-guard: ...`）の `under` の後のフォルダが、意図したプロジェクトの `docs\design\` か。VS Code で別のフォルダを開いていないか |
 | 原因不明 | `litellm ... --detailed_debug` でリクエスト/レスポンスを確認 |
 
 ---
@@ -458,3 +700,5 @@ VS Code 拡張は `~/.claude/settings.json`（Windows では `%USERPROFILE%\.cla
 - NVIDIA NGC — vLLM コンテナのタグ一覧 — https://catalog.ngc.nvidia.com/orgs/nvidia/containers/vllm/tags
 - LiteLLM: Use Claude Code with Non-Anthropic Models — https://docs.litellm.ai/docs/tutorials/claude_non_anthropic_models
 - Claude Code: Model configuration — https://code.claude.com/docs/en/model-config
+- Claude Code: Subagents — https://code.claude.com/docs/en/sub-agents
+- Claude Code: Hooks reference — https://code.claude.com/docs/en/hooks
